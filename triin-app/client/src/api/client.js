@@ -1,8 +1,11 @@
 import axios from 'axios';
 import { io } from 'socket.io-client';
 
-const API_BASE = 'http://localhost:5000/api';
-const SOCKET_URL = 'http://localhost:5000';
+const SERVER_URL = (import.meta.env.VITE_API_URL || 'http://localhost:5000').replace(/\/$/, '');
+const API_BASE = SERVER_URL.endsWith('/api') ? SERVER_URL : `${SERVER_URL}/api`;
+const SOCKET_URL = SERVER_URL.replace(/\/api$/, '');
+
+
 
 export const api = axios.create({
   baseURL: API_BASE,
