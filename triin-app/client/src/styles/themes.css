@@ -1,0 +1,73 @@
+/* Base Reset */
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  background: var(--bg-app);
+  color: var(--text-main);
+  transition: background 0.25s ease, color 0.25s ease;
+  height: 100vh;
+  overflow: hidden;
+}
+
+button, input, textarea, select {
+  font-family: inherit;
+}
+
+/* 🎓 STUDYIN (Student Mode - Emerald/Teal & Light) */
+[data-theme="studyin"] {
+  --bg-app: #f4fbf9;
+  --bg-panel: #ffffff;
+  --bg-rail: #064e3b;
+  --bg-sidebar: #047857;
+  --bg-hover: #ecfdf5;
+  --border: #d1fae5;
+  --primary: #059669;
+  --primary-hover: #047857;
+  --primary-soft: #d1fae5;
+  --accent: #f59e0b;
+  --text-main: #0f172a;
+  --text-muted: #475569;
+  --text-sidebar: #ecfdf5;
+  --radius: 14px;
+}
+
+/* 💼 WORKIN (Professional Mode - Dark Obsidian & Royal Blue) */
+[data-theme="workin"] {
+  --bg-app: #0b0f19;
+  --bg-panel: #0f172a;
+  --bg-rail: #070a10;
+  --bg-sidebar: #111827;
+  --bg-hover: #1e293b;
+  --border: #1e293b;
+  --primary: #2563eb;
+  --primary-hover: #1d4ed8;
+  --primary-soft: rgba(37, 99, 235, 0.18);
+  --accent: #38bdf8;
+  --text-main: #f8fafc;
+  --text-muted: #94a3b8;
+  --text-sidebar: #cbd5e1;
+  --radius: 8px;
+}
+
+/* 🎮 VIBEIN (Entertainment Mode - Neon Purple & Pink) */
+[data-theme="vibein"] {
+  --bg-app: #0d0618;
+  --bg-panel: #160a29;
+  --bg-rail: #0b0314;
+  --bg-sidebar: #1e0d38;
+  --bg-hover: #2d1252;
+  --border: rgba(236, 72, 153, 0.25);
+  --primary: #ec4899;
+  --primary-hover: #db2777;
+  --primary-soft: rgba(236, 72, 153, 0.2);
+  --accent: #a855f7;
+  --text-main: #faf5ff;
+  --text-muted: #c084fc;
+  --text-sidebar: #f3e8ff;
+  --radius: 18px;
+}
