@@ -9,12 +9,18 @@ const messageSchema = new mongoose.Schema(
     content: { type: String, required: true, trim: true },
     type: { type: String, enum: ['text', 'file', 'system'], default: 'text' },
     edited: { type: Boolean, default: false },
+
     reactions: [
   {
     emoji: { type: String, required: true },
     users: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
   },
+
 ],
+messageType: { type: String, enum: ['text', 'audio', 'video'], default: 'text' },
+mediaUrl: { type: String, default: '' },
+duration: { type: String, default: '' },
+
 
 
   },

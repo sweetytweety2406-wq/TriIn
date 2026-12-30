@@ -38,44 +38,43 @@ export const initSockets = (io) => {
       if (conversationId) socket.leave(`dm:${conversationId}`);
     });
 
-    socket.on('send_dm', async ({ conversationId, content }, ack) => {
-      try {
-        if (!conversationId || !content?.trim()) {
-          return ack?.({ ok: false, error: 'Missing conversationId or content' });
-        }
-
-        const saved = await Message.create({
-          conversationId,
-          senderId: socket.user.id,
-          content: content.trim(),
-        });
-
-        await Conversation.findByIdAndUpdate(conversationId, {
-          lastMessage: content.trim(),
-          lastMessageAt: new Date(),
-        });
-
-        const payload = {
-          id: saved._id.toString(),
-          conversationId: conversationId.toString(),
-          senderId: socket.user.id,
-          name: socket.user.name || 'User',
-          initials: (socket.user.name || 'U').slice(0, 2).toUpperCase(),
-          text: saved.content,
-          time: new Date(saved.createdAt).toLocaleTimeString([], {
-            hour: '2-digit',
-            minute: '2-digit',
-          }),
-          edited: false,
-          reactions: [],
-        };
-
-        io.to(`dm:${conversationId}`).emit('new_dm_message', payload);
-        ack?.({ ok: true, message: payload });
-      } catch (err) {
-        ack?.({ ok: false, error: err.message });
-      }
+   socket.on('send_dm', async ({ conversationId, content, messageType = 'text', mediaUrl = '' }, ack) => {
+  try {
+    const msg = await Message.create({
+      conversationId,
+      senderId: socket.user.id,
+      content,
+      messageType,
+      mediaUrl,
     });
+
+    await Conversation.findByIdAndUpdate(conversationId, {
+      lastMessage: content,
+      lastMessageAt: new Date(),
+    });
+
+    const payload = {
+      id: msg._id.toString(),
+      conversationId,
+      senderId: socket.user.id,
+      name: socket.user.name,
+      initials: (socket.user.name || 'U').slice(0, 2).toUpperCase(),
+      text: msg.content,
+      messageType: msg.messageType,
+      mediaUrl: msg.mediaUrl,
+      time: new Date(msg.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      edited: false,
+      reactions: [],
+    };
+
+    io.to(conversationId).emit('new_dm_message', payload);
+    if (ack) ack({ ok: true, message: payload });
+  } catch (err) {
+    console.error('send_dm error:', err);
+    if (ack) ack({ ok: false, error: err.message });
+  }
+});
+
 
     socket.on('send_message', async ({ workspaceId, channelId, content }, ack) => {
       try {

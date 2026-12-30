@@ -11,6 +11,15 @@ const userSchema = new mongoose.Schema(
   lowercase: true,
   trim: true,
 },
+friends: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
+followers: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
+following: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
+friendRequests: [{
+  from: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  status: { type: String, enum: ['pending', 'accepted', 'rejected'], default: 'pending' },
+  createdAt: { type: Date, default: Date.now },
+}],
+
 
     passwordHash: { type: String, required: true },
     defaultMode: {

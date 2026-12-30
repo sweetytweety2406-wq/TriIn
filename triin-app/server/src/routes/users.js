@@ -3,6 +3,9 @@ import User from '../models/User.js';
 import Conversation from '../models/Conversation.js';
 import Message from '../models/Message.js';
 import { verifyToken } from '../middleware/auth.js';
+import multer from 'multer';
+import path from 'path';
+import fs from 'fs';
 
 const router = express.Router();
 
@@ -102,6 +105,7 @@ router.post('/dm', verifyToken, async (req, res) => {
 });
 
 // 4. Get messages for a 1-to-1 conversation
+// 4. Get messages for a 1-to-1 conversation
 router.get('/conversations/:id/messages', verifyToken, async (req, res) => {
   try {
     const msgs = await Message.find({ conversationId: req.params.id })
@@ -109,6 +113,7 @@ router.get('/conversations/:id/messages', verifyToken, async (req, res) => {
       .populate('senderId', 'name')
       .lean();
 
+    // 👇 REPLACE the old res.json(...) with this one:
     res.json(
       msgs.map((m) => ({
         id: m._id.toString(),
@@ -117,6 +122,8 @@ router.get('/conversations/:id/messages', verifyToken, async (req, res) => {
         name: m.senderId?.name || 'User',
         initials: (m.senderId?.name || 'U').slice(0, 2).toUpperCase(),
         text: m.content,
+        messageType: m.messageType || 'text',
+        mediaUrl: m.mediaUrl || '',
         time: new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         edited: m.edited,
         reactions: m.reactions || [],
@@ -124,6 +131,128 @@ router.get('/conversations/:id/messages', verifyToken, async (req, res) => {
     );
   } catch (err) {
     res.status(500).json({ message: 'Failed to load messages', error: err.message });
+  }
+});
+
+
+// 1. Get my social stats + friends, pending requests & followers
+router.get('/social', verifyToken, async (req, res) => {
+  try {
+    const me = await User.findById(req.user.id)
+      .populate('friends', 'name username')
+      .populate('followers', 'name username')
+      .populate('friendRequests.from', 'name username');
+
+    const pendingRequests = (me.friendRequests || []).filter((r) => r.status === 'pending');
+
+    res.json({
+      counts: {
+        friends: me.friends.length,
+        followers: me.followers.length,
+        following: me.following.length,
+        requests: pendingRequests.length,
+      },
+      friends: me.friends.map((u) => ({ id: u._id, name: u.name, username: u.username })),
+      followers: me.followers.map((u) => ({ id: u._id, name: u.name, username: u.username })),
+      requests: pendingRequests.map((r) => ({
+        id: r._id,
+        from: { id: r.from._id, name: r.from.name, username: r.from.username },
+      })),
+    });
+  } catch (err) {
+    res.status(500).json({ message: 'Failed to load social data' });
+  }
+});
+
+// 2. Send a friend request (+ auto-follow)
+router.post('/friend-request', verifyToken, async (req, res) => {
+  try {
+    const { targetUserId } = req.body;
+    if (targetUserId === req.user.id) {
+      return res.status(400).json({ message: 'Cannot add yourself' });
+    }
+
+    const [me, target] = await Promise.all([
+      User.findById(req.user.id),
+      User.findById(targetUserId),
+    ]);
+    if (!target) return res.status(404).json({ message: 'User not found' });
+
+    const alreadyFriends = me.friends.some((id) => id.equals(target._id));
+    if (alreadyFriends) return res.status(400).json({ message: 'Already friends' });
+
+    const alreadyRequested = target.friendRequests.some(
+      (r) => r.from.equals(me._id) && r.status === 'pending'
+    );
+    if (alreadyRequested) return res.status(400).json({ message: 'Request already sent' });
+
+    target.friendRequests.push({ from: me._id, status: 'pending' });
+
+    // Also add follower/following link
+    if (!me.following.some((id) => id.equals(target._id))) me.following.push(target._id);
+    if (!target.followers.some((id) => id.equals(me._id))) target.followers.push(me._id);
+
+    await Promise.all([me.save(), target.save()]);
+    res.json({ message: 'Friend request sent!' });
+  } catch (err) {
+    res.status(500).json({ message: 'Failed to send request' });
+  }
+});
+
+// 3. Accept or reject a friend request
+router.post('/friend-request/respond', verifyToken, async (req, res) => {
+  try {
+    const { requestId, action } = req.body; // action: 'accept' | 'reject'
+    const me = await User.findById(req.user.id);
+    const reqItem = me.friendRequests.id(requestId);
+    if (!reqItem) return res.status(404).json({ message: 'Request not found' });
+
+    if (action === 'accept') {
+      reqItem.status = 'accepted';
+      const sender = await User.findById(reqItem.from);
+
+      if (!me.friends.some((id
+
+      ) => id.equals(sender._id))) me.friends.push(sender._id);
+      if (!sender.friends.some((id) => id.equals(me._id))) sender.friends.push(me._id);
+
+      await Promise.all([me.save(), sender.save()]);
+      return res.json({ message: 'Friend request accepted!' });
+    }
+
+    reqItem.status = 'rejected';
+    await me.save();
+    res.json({ message: 'Friend request rejected' });
+  } catch (err) {
+    res.status(500).json({ message: 'Failed to respond to request' });
+  }
+});
+
+// Create uploads folder if it doesn't exist
+const uploadDir = path.join(process.cwd(), 'uploads');
+if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true });
+
+const storage = multer.diskStorage({
+  destination: (req, file, cb) => cb(null, uploadDir),
+  filename: (req, file, cb) => {
+    const ext = path.extname(file.originalname) || '.webm';
+    cb(null, `${Date.now()}-${Math.round(Math.random() * 1e9)}${ext}`);
+  },
+});
+
+const upload = multer({
+  storage,
+  limits: { fileSize: 25 * 1024 * 1024 }, // 25MB max
+});
+
+// Upload audio or video message
+router.post('/upload', verifyToken, upload.single('media'), (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ message: 'No file uploaded' });
+    const fileUrl = `${req.protocol}://${req.get('host')}/uploads/${req.file.filename}`;
+    res.json({ url: fileUrl, filename: req.file.filename });
+  } catch (err) {
+    res.status(500).json({ message: 'Upload failed', error: err.message });
   }
 });
 

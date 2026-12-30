@@ -1,12 +1,14 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
-  Hash, Lock, Send, Users, Settings, LogOut, Shield, Plus, Pencil, Trash2, Check, X, Phone, Video, Menu,
+  Hash, Lock, Send, Users, Settings, LogOut, Shield, Plus, Pencil, Trash2, Check, X, Phone, Video, Menu, Mic, Smile, UserPlus, UserCheck, PlusCircle,
 } from 'lucide-react';
 import CallModal from '../components/CallModal';
 import { MODES } from '../config/modes';
 import ModeWidget from '../components/ModeWidget';
 import { api, createSocket } from '../api/client';
 import StatusBar from '../components/StatusBar';
+
+
 
 export default function WorkspaceDashboard({ user, token, mode, onChangeMode, onLogout }) {
   const [wsList, setWsList] = useState([]);
@@ -26,6 +28,126 @@ export default function WorkspaceDashboard({ user, token, mode, onChangeMode, on
   const [hoveredMsgId, setHoveredMsgId] = useState(null);
   const [pickerMsgId, setPickerMsgId] = useState(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [vibeTab, setVibeTab] = useState('chats'); // 'chats' | 'requests' | 'followers'
+const [isRecording, setIsRecording] = useState(false);
+const [recordSeconds, setRecordSeconds] = useState(0);
+const mediaRecorderRef = useRef(null);
+const audioChunksRef = useRef([]);
+const recordTimerRef = useRef(null);
+const videoInputRef = useRef(null);
+
+  const [social, setSocial] = useState({
+  counts: { friends: 0, followers: 0, following: 0, requests: 0 },
+  friends: [],
+  followers: [],
+  requests: [],
+});
+
+const loadSocial = async () => {
+  try {
+    const { data } = await api.get('/users/social');
+    setSocial(data);
+  } catch (err) {
+    console.error('Failed to load social data:', err);
+  }
+};
+
+useEffect(() => {
+  if (mode === 'vibein') loadSocial();
+}, [mode]);
+
+const handleSendFriendRequest = async (targetUserId) => {
+  try {
+    await api.post('/users/friend-request', { targetUserId });
+    alert('Friend request sent!');
+    loadSocial();
+  } catch (err) {
+    alert(err.response?.data?.message || 'Could not send request');
+  }
+};
+
+const handleRespondRequest = async (requestId, action) => {
+  try {
+    await api.post('/users/friend-request/respond', { requestId, action });
+    loadSocial();
+  } catch (err) {
+    alert(err.response?.data?.message || 'Action failed');
+  }
+};
+
+const handleToggleRecord = async () => {
+  if (isRecording) {
+    mediaRecorderRef.current?.stop();
+    setIsRecording(false);
+    clearInterval(recordTimerRef.current);
+    return;
+  }
+
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const recorder = new MediaRecorder(stream);
+    audioChunksRef.current = [];
+    setRecordSeconds(0);
+
+    recorder.ondataavailable = (e) => {
+      if (e.data.size > 0) audioChunksRef.current.push(e.data);
+    };
+
+    recorder.onstop = async () => {
+      stream.getTracks().forEach((t) => t.stop());
+      const blob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
+      const formData = new FormData();
+      formData.append('media', blob, 'voice-note.webm');
+
+      try {
+        const { data } = await api.post('/users/upload', formData, {
+          headers: { 'Content-Type': 'multipart/form-data' },
+        });
+        // Emit via Socket.IO
+        socketRef.current?.emit('send_dm', {
+          conversationId: activeConvo.id,
+          content: '🎤 Voice message',
+          messageType: 'audio',
+          mediaUrl: data.url,
+        });
+      } catch (err) {
+        alert('Audio upload failed');
+      }
+    };
+
+    mediaRecorderRef.current = recorder;
+    recorder.start();
+    setIsRecording(true);
+    recordTimerRef.current = setInterval(() => setRecordSeconds((s) => s + 1), 1000);
+  } catch (err) {
+    alert('Microphone permission denied');
+  }
+};
+
+const handleVideoSelect = async (e) => {
+  const file = e.target.files?.[0];
+  if (!file || !activeConvo?.id) return;
+
+  const formData = new FormData();
+  formData.append('media', file);
+
+  try {
+    const { data } = await api.post('/users/upload', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+    socketRef.current?.emit('send_dm', {
+      conversationId: activeConvo.id,
+      content: '🎥 Video message',
+      messageType: 'video',
+      mediaUrl: data.url,
+    });
+  } catch (err) {
+    alert('Video upload failed');
+  } finally {
+    e.target.value = '';
+  }
+};
+
 
   const QUICK_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
   const MORE_EMOJIS = ['🔥', '🎉', '😍', '👏', '💯', '🤩', '🥳', '😎', '🤔', '😭', '🤯', '✨'];
@@ -508,8 +630,18 @@ export default function WorkspaceDashboard({ user, token, mode, onChangeMode, on
             )}
           </div>
 
-          <div style={{ flex: 1, padding: '12px 10px', overflowY: 'auto' }}>
+                  <div style={{ flex: 1, padding: '12px 10px', overflowY: 'auto' }}>
+            {/* Friends & Followers Stats Pill (VibeIn only) */}
+            {mode === 'vibein' && (
+              <div className="vibe-stats-pill">
+                <span>{social.counts.friends} Friends</span>
+                <span>•</span>
+                <span>{social.counts.followers} Followers</span>
+              </div>
+            )}
+
             {/* @username Friend Search Bar (VibeIn only) */}
+               {/* @username Friend Search Bar (VibeIn only) */}
             {mode === 'vibein' && (
               <div style={{ padding: '0 2px 12px', position: 'relative' }}>
                 <input
@@ -553,33 +685,99 @@ export default function WorkspaceDashboard({ user, token, mode, onChangeMode, on
                       <div style={{ fontSize: 12, padding: 8, opacity: 0.7 }}>No users found</div>
                     ) : (
                       friendResults.map((u) => (
-                        <button
+                        <div
                           key={u.id}
-                          type="button"
-                          onClick={() => handleStartDM(u.id)}
                           style={{
                             width: '100%',
                             display: 'flex',
-                            flexDirection: 'column',
-                            alignItems: 'flex-start',
-                            padding: '8px 10px',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            padding: '6px 8px',
                             borderRadius: 8,
-                            border: 'none',
-                            background: 'transparent',
                             color: '#fff',
-                            cursor: 'pointer',
-                            textAlign: 'left',
                           }}
                         >
-                          <strong style={{ fontSize: 13 }}>{u.name}</strong>
-                          <span style={{ fontSize: 11, color: '#e879f9' }}>@{u.username}</span>
-                        </button>
+                          <button
+                            type="button"
+                            onClick={() => handleStartDM(u.id)}
+                            style={{
+                              flex: 1,
+                              display: 'flex',
+                              flexDirection: 'column',
+                              alignItems: 'flex-start',
+                              border: 'none',
+                              background: 'transparent',
+                              color: '#fff',
+                              cursor: 'pointer',
+                              textAlign: 'left',
+                              padding: 0,
+                            }}
+                          >
+                            <strong style={{ fontSize: 13 }}>{u.name}</strong>
+                            <span style={{ fontSize: 11, color: '#e879f9' }}>@{u.username}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleSendFriendRequest(u.id);
+                            }}
+                            style={{
+                              background: 'linear-gradient(135deg, #a855f7, #ec4899)',
+                              border: 'none',
+                              color: '#fff',
+                              borderRadius: 8,
+                              padding: '4px 10px',
+                              fontSize: 11,
+                              fontWeight: 700,
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 4,
+                              flexShrink: 0,
+                            }}
+                          >
+                            <UserPlus size={12} /> Add
+                          </button>
+                        </div>
                       ))
                     )}
                   </div>
                 )}
               </div>
             )}
+
+            {/* VibeIn Social Tabs */}
+            {mode === 'vibein' && (
+              <div className="vibe-tab-bar">
+                <button
+                  type="button"
+                  className={`vibe-tab-btn ${vibeTab === 'chats' ? 'active' : ''}`}
+                  onClick={() => setVibeTab('chats')}
+                >
+                  Chats
+                </button>
+                <button
+                  type="button"
+                  className={`vibe-tab-btn ${vibeTab === 'requests' ? 'active' : ''}`}
+                  onClick={() => setVibeTab('requests')}
+                >
+                  Requests
+                  {social.counts.requests > 0 && (
+                    <span className="vibe-badge">{social.counts.requests}</span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className={`vibe-tab-btn ${vibeTab === 'followers' ? 'active' : ''}`}
+                  onClick={() => setVibeTab('followers')}
+                >
+                  Followers ({social.counts.followers})
+                </button>
+              </div>
+            )}
+
 
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0 8px 6px', fontSize: 11, fontWeight: 700, opacity: 0.7 }}>
               <span>{mode === 'vibein' ? 'CHATS' : 'CHANNELS'}</span>
@@ -983,7 +1181,14 @@ export default function WorkspaceDashboard({ user, token, mode, onChangeMode, on
                             wordBreak: 'break-word',
                           }}
                         >
-                          {msg.text}
+                           {msg.messageType === 'audio' && msg.mediaUrl ? (
+    <audio controls src={msg.mediaUrl} style={{ maxWidth: 220, height: 34 }} />
+  ) : msg.messageType === 'video' && msg.mediaUrl ? (
+    <video controls src={msg.mediaUrl} style={{ maxWidth: 240, borderRadius: 10 }} />
+  ) : (
+    <span>{msg.text}</span>
+  )}
+
                           <div style={{ fontSize: 10, opacity: 0.75, marginTop: 4, textAlign: isMine ? 'right' : 'left' }}>
                             {msg.time}
                             {msg.edited && ' (edited)'}
@@ -1091,7 +1296,53 @@ export default function WorkspaceDashboard({ user, token, mode, onChangeMode, on
             )}
 
             {/* Message Input */}
-            <form onSubmit={handleSend} style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+                       {/* Message Input Bar */}
+          <form
+  onSubmit={handleSend}
+  className={mode === 'vibein' ? 'vibe-input-bar' : ''}
+  style={mode === 'vibein' ? {} : { display: 'flex', gap: 8, marginTop: 12 }}
+>
+  {mode === 'vibein' && (
+    <>
+      <button type="button" className="vibe-icon-btn" title="Attach file">
+        <PlusCircle size={18} />
+      </button>
+
+      {/* Mic Button (Voice Note) */}
+      <button
+        type="button"
+        className="vibe-icon-btn"
+        onClick={handleToggleRecord}
+        title={isRecording ? `Stop & Send (${recordSeconds}s)` : 'Record voice message'}
+        style={isRecording ? { color: '#ef4444', background: 'rgba(239,68,68,0.18)' } : {}}
+      >
+        <Mic size={18} />
+      </button>
+
+      {/* Hidden Video File Input + Video Button */}
+      <input
+        ref={videoInputRef}
+        type="file"
+        accept="video/*"
+        onChange={handleVideoSelect}
+        style={{ display: 'none' }}
+      />
+      <button
+        type="button"
+        className="vibe-icon-btn"
+        onClick={() => videoInputRef.current?.click()}
+        title="Send video message"
+      >
+        <Video size={18} />
+      </button>
+
+      <button type="button" className="vibe-icon-btn" title="Emoji">
+        <Smile size={18} />
+      </button>
+    </>
+  )}
+
+
               <input
                 type="text"
                 value={draft}
@@ -1111,22 +1362,29 @@ export default function WorkspaceDashboard({ user, token, mode, onChangeMode, on
                     : `Message #${activeChannel?.name || 'channel'}...`
                 }
                 style={{
-                  flex: 1, padding: '12px 14px', borderRadius: 12,
-                  border: '1px solid var(--border)', background: 'var(--bg-app)',
-                  color: 'var(--text-main)', fontSize: 14, outline: 'none',
+                  flex: 1,
+                  padding: mode === 'vibein' ? '8px 6px' : '12px 14px',
+                  borderRadius: 12,
+                  border: mode === 'vibein' ? 'none' : '1px solid var(--border)',
+                  background: mode === 'vibein' ? 'transparent' : 'var(--bg-app)',
+                  color: 'var(--text-main)',
+                  fontSize: 14,
+                  outline: 'none',
                 }}
               />
               <button
                 type="submit"
-                style={{
+                className={mode === 'vibein' ? 'vibe-send-btn' : ''}
+                style={mode === 'vibein' ? {} : {
                   padding: '0 18px', borderRadius: 12, border: 'none',
                   background: 'var(--primary)', color: '#fff', fontWeight: 700,
                   cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6,
                 }}
               >
-                <Send size={16} />
+                <Send size={15} /> {mode === 'vibein' && <span>Send</span>}
               </button>
             </form>
+
           </div>
         )}
 

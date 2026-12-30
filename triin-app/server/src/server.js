@@ -10,8 +10,11 @@ import workspaceRoutes from './routes/workspaces.js';
 import statusRoutes from './routes/status.js';
 import userRoutes from './routes/users.js';
 dotenv.config();
+import path from 'path';
 
 const app = express();
+app.use('/uploads', express.static(path.join(process.cwd(), 'uploads')));
+
 const server = http.createServer(app);
 
 const io = new Server(server, {
