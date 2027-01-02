@@ -35,13 +35,14 @@ const mediaRecorderRef = useRef(null);
 const audioChunksRef = useRef([]);
 const recordTimerRef = useRef(null);
 const videoInputRef = useRef(null);
-
+const storyInputRef = useRef(null);
   const [social, setSocial] = useState({
   counts: { friends: 0, followers: 0, following: 0, requests: 0 },
   friends: [],
   followers: [],
   requests: [],
 });
+
 
 const loadSocial = async () => {
   try {
@@ -51,6 +52,7 @@ const loadSocial = async () => {
     console.error('Failed to load social data:', err);
   }
 };
+const [showInputEmoji, setShowInputEmoji] = useState(false);
 
 useEffect(() => {
   if (mode === 'vibein') loadSocial();
@@ -233,6 +235,77 @@ const handleVideoSelect = async (e) => {
     }
   };
 
+      const [stories, setStories] = useState([]);
+      const [activeStory, setActiveStory] = useState(null);
+
+  const fetchStories = async () => {
+    try {
+      const { data } = await api.get('/users/stories');
+      setStories(data.stories || []);
+    } catch (err) {
+      console.error('Failed to load stories:', err);
+    }
+  };
+
+  const handleMarkStoryViewed = async (storyId) => {
+    try {
+      await api.post(`/users/stories/${storyId}/view`);
+      setStories((prev) =>
+        prev.map((s) => (s.id === storyId ? { ...s, seen: true } : s))
+      );
+    } catch (err) {
+      console.error('View update failed:', err);
+    }
+  };
+
+  const handleReactStory = async (storyId, emoji) => {
+    try {
+      const { data } = await api.post(`/users/stories/${storyId}/react`, { emoji });
+      setStories((prev) =>
+        prev.map((s) => (s.id === storyId ? { ...s, reactions: data.reactions } : s))
+      );
+    } catch (err) {
+      console.error('Reaction failed:', err);
+    }
+  };
+
+
+
+  const handleStoryFileSelect = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const formData = new FormData();
+    formData.append('media', file);
+
+    try {
+      const { data: uploadData } = await api.post('/users/upload', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+
+      const mediaType = file.type.startsWith('video') ? 'video' : 'image';
+      const { data } = await api.post('/users/stories', {
+        type: mediaType,
+        mediaUrl: uploadData.url,
+        text: '',
+      });
+
+      setStories((prev) => [data.story, ...prev]);
+    } catch (err) {
+      console.error('Story upload failed:', err);
+      alert(err.response?.data?.message || 'Could not post story');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+
+useEffect(() => {
+  if (mode === 'vibein' && activeTab === 'stories') {
+    fetchStories();
+  }
+}, [mode, activeTab]);
+
   useEffect(() => {
     activeChannelIdRef.current = activeChannel?.id || null;
   }, [activeChannel?.id]);
@@ -249,6 +322,9 @@ const handleVideoSelect = async (e) => {
       setActiveTab('chat');
       return;
     }
+
+
+
 
     let cancelled = false;
     const loadWorkspaces = async () => {
@@ -490,41 +566,47 @@ const handleVideoSelect = async (e) => {
     );
     setDraft('');
   };
+const handleSaveEdit = (messageId) => {
+  if (!editDraft.trim() || !socketRef.current) return;
+  const targetRoomId = mode === 'vibein' ? activeConvo?.id : activeChannel?.id;
+  if (!targetRoomId) return;
 
-  const handleSaveEdit = (messageId) => {
-    if (!editDraft.trim() || !socketRef.current) return;
-    socketRef.current.emit(
-      'edit_message',
-      {
-        messageId,
-        channelId: activeChannel.id,
-        content: editDraft.trim(),
-      },
-      (ack) => {
-        if (ack?.ok) {
-          setEditingId(null);
-          setEditDraft('');
-        } else {
-          alert(ack?.error || 'Could not edit message');
-        }
+  socketRef.current.emit(
+    'edit_message',
+    {
+      messageId,
+      channelId: targetRoomId,
+      content: editDraft.trim(),
+    },
+    (ack) => {
+      if (ack?.ok) {
+        setEditingId(null);
+        setEditDraft('');
+      } else {
+        alert(ack?.error || 'Could not edit message');
       }
-    );
-  };
+    }
+  );
+};
 
-  const handleDeleteMessage = (messageId) => {
-    if (!window.confirm('Delete this message?')) return;
-    socketRef.current?.emit(
-      'delete_message',
-      {
-        messageId,
-        workspaceId: activeWs.id,
-        channelId: activeChannel.id,
-      },
-      (ack) => {
-        if (!ack?.ok) alert(ack?.error || 'Could not delete message');
-      }
-    );
-  };
+const handleDeleteMessage = (messageId) => {
+  if (!window.confirm('Delete this message?')) return;
+  const targetRoomId = mode === 'vibein' ? activeConvo?.id : activeChannel?.id;
+  if (!targetRoomId) return;
+
+  socketRef.current?.emit(
+    'delete_message',
+    {
+      messageId,
+      workspaceId: mode === 'vibein' ? null : activeWs?.id,
+      channelId: targetRoomId,
+    },
+    (ack) => {
+      if (!ack?.ok) alert(ack?.error || 'Could not delete message');
+    }
+  );
+};
+
 
   const handleToggleReaction = (messageId, emoji) => {
     if (!socketRef.current || !activeChannel?.id) return;
@@ -775,63 +857,183 @@ const handleVideoSelect = async (e) => {
                 >
                   Followers ({social.counts.followers})
                 </button>
+                <button
+  type="button"
+                  className={`vibe-tab-btn ${vibeTab === 'stories' ? 'active' : ''}`}  onClick={() => {
+    setVibeTab('stories');
+    setActiveTab('stories');
+    setSidebarOpen(false);
+  }}
+>
+  Stories
+</button>
+
               </div>
             )}
+<div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0 8px 6px', fontSize: 11, fontWeight: 700, opacity: 0.7 }}>
+  <span>
+    {mode === 'vibein'
+      ? vibeTab === 'chats'
+        ? 'CHATS'
+        : vibeTab === 'requests'
+          ? 'FRIEND REQUESTS'
+          : 'FOLLOWERS'
+      : 'CHANNELS'}
+  </span>
+  {mode !== 'vibein' && activeWs && (
+    <Plus size={14} style={{ cursor: 'pointer' }} onClick={handleCreateChannel} />
+  )}
+</div>
 
-
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0 8px 6px', fontSize: 11, fontWeight: 700, opacity: 0.7 }}>
-              <span>{mode === 'vibein' ? 'CHATS' : 'CHANNELS'}</span>
-              {mode !== 'vibein' && activeWs && (
-                <Plus size={14} style={{ cursor: 'pointer' }} onClick={handleCreateChannel} />
+{mode === 'vibein' ? (
+  vibeTab === 'chats' ? (
+    conversations.length === 0 ? (
+      <div style={{ fontSize: 12, opacity: 0.65, padding: '8px 10px' }}>
+        No chats yet. Search a friend by @username above.
+      </div>
+    ) : (
+      conversations.map((c) => {
+        const active = activeTab === 'chat' && activeConvo?.id === c.id;
+        return (
+          <button
+            key={c.id}
+            onClick={() => { setActiveConvo(c); setActiveTab('chat'); setSidebarOpen(false); }}
+            style={{
+              width: '100%', display: 'flex', alignItems: 'center', gap: 8,
+              padding: '8px 10px', borderRadius: 8, border: 'none', marginBottom: 2,
+              background: active ? 'rgba(255,255,255,0.18)' : 'transparent',
+              color: 'inherit', fontSize: 14, cursor: 'pointer', textAlign: 'left',
+            }}
+          >
+            <span style={{ fontSize: 14 }}>💬</span>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontWeight: 600 }}>{c.friend?.name || 'Friend'}</div>
+              {c.lastMessage && (
+                <div style={{ fontSize: 11, opacity: 0.7, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {c.lastMessage}
+                </div>
               )}
             </div>
-
-            {mode === 'vibein' ? (
-              conversations.map((c) => {
-                const active = activeTab === 'chat' && activeConvo?.id === c.id;
-                return (
-                  <button
-                    key={c.id}
-                    onClick={() => { setActiveConvo(c); setActiveTab('chat'); setSidebarOpen(false); }}
-                    style={{
-                      width: '100%', display: 'flex', alignItems: 'center', gap: 8,
-                      padding: '8px 10px', borderRadius: 8, border: 'none', marginBottom: 2,
-                      background: active ? 'rgba(255,255,255,0.18)' : 'transparent',
-                      color: 'inherit', fontSize: 14, cursor: 'pointer', textAlign: 'left',
-                    }}
-                  >
-                    <span style={{ fontSize: 14 }}>💬</span>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ fontWeight: 600 }}>{c.friend?.name || 'Friend'}</div>
-                      {c.lastMessage && (
-                        <div style={{ fontSize: 11, opacity: 0.7, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {c.lastMessage}
-                        </div>
-                      )}
-                    </div>
-                  </button>
-                );
-              })
-            ) : (
-              channels.map((ch) => {
-                const active = activeTab === 'chat' && activeChannel?.id === ch.id;
-                return (
-                  <button
-                    key={ch.id}
-                    onClick={() => { setActiveChannel(ch); setActiveTab('chat'); setSidebarOpen(false); }}
-                    style={{
-                      width: '100%', display: 'flex', alignItems: 'center', gap: 8,
-                      padding: '8px 10px', borderRadius: 8, border: 'none', marginBottom: 2,
-                      background: active ? 'rgba(255,255,255,0.18)' : 'transparent',
-                      color: 'inherit', fontSize: 14, cursor: 'pointer', textAlign: 'left',
-                    }}
-                  >
-                    {ch.isPrivate ? <Lock size={14} /> : <Hash size={14} />}
-                    <span style={{ flex: 1 }}>{ch.name}</span>
-                  </button>
-                );
-              })
+          </button>
+        );
+      })
+    )
+  ) : vibeTab === 'requests' ? (
+    social.requests.length === 0 ? (
+      <div style={{ fontSize: 12, opacity: 0.65, padding: '8px 10px' }}>
+        No pending requests.
+      </div>
+    ) : (
+      social.requests.map((req) => (
+        <div
+          key={req.id || req._id}
+          style={{
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+            gap: 8, padding: '8px 10px', borderRadius: 10, marginBottom: 6,
+            background: 'rgba(255,255,255,0.06)',
+            border: '1px solid rgba(168, 85, 247, 0.25)',
+          }}
+        >
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {req.from?.name || req.name || 'User'}
+            </div>
+            {(req.from?.username || req.username) && (
+              <div style={{ fontSize: 11, color: '#e879f9' }}>
+                @{req.from?.username || req.username}
+              </div>
             )}
+          </div>
+          <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+            <button
+              type="button"
+              onClick={() => handleRespondRequest(req.id || req._id, 'accept')}
+              title="Accept"
+              style={{
+                background: '#22c55e', border: 'none', color: '#fff',
+                borderRadius: 6, width: 26, height: 26, display: 'grid',
+                placeItems: 'center', cursor: 'pointer',
+              }}
+            >
+              <Check size={14} />
+            </button>
+            <button
+              type="button"
+              onClick={() => handleRespondRequest(req.id || req._id, 'reject')}
+              title="Reject"
+              style={{
+                background: 'rgba(239, 68, 68, 0.2)', border: '1px solid rgba(239, 68, 68, 0.45)',
+                color: '#f87171', borderRadius: 6, width: 26, height: 26, display: 'grid',
+                placeItems: 'center', cursor: 'pointer',
+              }}
+            >
+              <X size={14} />
+            </button>
+          </div>
+        </div>
+      ))
+    )
+  ) : social.followers.length === 0 ? (
+    <div style={{ fontSize: 12, opacity: 0.65, padding: '8px 10px' }}>
+      No followers yet.
+    </div>
+  ) : (
+    social.followers.map((f) => (
+      <div
+        key={f.id || f._id}
+        style={{
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+          gap: 8, padding: '8px 10px', borderRadius: 10, marginBottom: 6,
+          background: 'rgba(255,255,255,0.05)',
+        }}
+      >
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {f.name || 'User'}
+          </div>
+          {f.username && (
+            <div style={{ fontSize: 11, color: '#e879f9' }}>@{f.username}</div>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            handleStartDM(f.id || f._id);
+            setVibeTab('chats');
+          }}
+          style={{
+            background: 'rgba(168, 85, 247, 0.25)',
+            border: '1px solid rgba(168, 85, 247, 0.45)',
+            color: '#fff', borderRadius: 8, padding: '4px 10px',
+            fontSize: 11, fontWeight: 600, cursor: 'pointer', flexShrink: 0,
+          }}
+        >
+          Message
+        </button>
+      </div>
+    ))
+  )
+) : (
+  channels.map((ch) => {
+    const active = activeTab === 'chat' && activeChannel?.id === ch.id;
+    return (
+      <button
+        key={ch.id}
+        onClick={() => { setActiveChannel(ch); setActiveTab('chat'); setSidebarOpen(false); }}
+        style={{
+          width: '100%', display: 'flex', alignItems: 'center', gap: 8,
+          padding: '8px 10px', borderRadius: 8, border: 'none', marginBottom: 2,
+          background: active ? 'rgba(255,255,255,0.18)' : 'transparent',
+          color: 'inherit', fontSize: 14, cursor: 'pointer', textAlign: 'left',
+        }}
+      >
+        {ch.isPrivate ? <Lock size={14} /> : <Hash size={14} />}
+        <span style={{ flex: 1 }}>{ch.name}</span>
+      </button>
+    );
+  })
+)}
+
 
             {mode !== 'vibein' && activeWs && (
               <>
@@ -1000,7 +1202,6 @@ const handleVideoSelect = async (e) => {
         {((mode === 'vibein' && activeConvo) || (mode !== 'vibein' && activeWs)) && activeTab === 'chat' && (
           <div style={{ flex: 1, display: 'flex', flexDirection: 'column', padding: '16px 22px', overflow: 'hidden' }}>
             <ModeWidget mode={mode} />
-            <StatusBar user={user} socket={socketRef.current} mode={mode} />
 
             <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
               {messages.length === 0 && (
@@ -1181,13 +1382,47 @@ const handleVideoSelect = async (e) => {
                             wordBreak: 'break-word',
                           }}
                         >
-                           {msg.messageType === 'audio' && msg.mediaUrl ? (
-    <audio controls src={msg.mediaUrl} style={{ maxWidth: 220, height: 34 }} />
-  ) : msg.messageType === 'video' && msg.mediaUrl ? (
-    <video controls src={msg.mediaUrl} style={{ maxWidth: 240, borderRadius: 10 }} />
-  ) : (
-    <span>{msg.text}</span>
-  )}
+      {isEditing ? (
+  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+    <input
+      value={editDraft}
+      onChange={(e) => setEditDraft(e.target.value)}
+      autoFocus
+      style={{
+        padding: '4px 8px',
+        borderRadius: 6,
+        border: '1px solid rgba(255,255,255,0.35)',
+        background: 'rgba(0,0,0,0.25)',
+        color: '#fff',
+        fontSize: 13,
+        outline: 'none',
+      }}
+    />
+    <button
+      type="button"
+      onClick={() => handleSaveEdit(msg.id)}
+      style={{ background: '#22c55e', border: 'none', color: '#fff', borderRadius: 6, padding: '4px 6px', cursor: 'pointer', display: 'grid', placeItems: 'center' }}
+      title="Save"
+    >
+      <Check size={13} />
+    </button>
+    <button
+      type="button"
+      onClick={() => { setEditingId(null); setEditDraft(''); }}
+      style={{ background: 'rgba(255,255,255,0.18)', border: 'none', color: '#fff', borderRadius: 6, padding: '4px 6px', cursor: 'pointer', display: 'grid', placeItems: 'center' }}
+      title="Cancel"
+    >
+      <X size={13} />
+    </button>
+  </div>
+) : msg.messageType === 'audio' && msg.mediaUrl ? (
+  <audio controls src={msg.mediaUrl} style={{ maxWidth: 220, height: 34 }} />
+) : msg.messageType === 'video' && msg.mediaUrl ? (
+  <video controls src={msg.mediaUrl} style={{ maxWidth: 240, borderRadius: 10 }} />
+) : (
+  <span>{msg.text}</span>
+)}
+
 
                           <div style={{ fontSize: 10, opacity: 0.75, marginTop: 4, textAlign: isMine ? 'right' : 'left' }}>
                             {msg.time}
@@ -1318,6 +1553,27 @@ const handleVideoSelect = async (e) => {
       >
         <Mic size={18} />
       </button>
+      {mode === 'vibein' && isRecording && (
+  <span
+    style={{
+      display: 'inline-flex',
+      alignItems: 'center',
+      gap: 6,
+      padding: '4px 10px',
+      borderRadius: 99,
+      background: 'rgba(239, 68, 68, 0.18)',
+      border: '1px solid rgba(239, 68, 68, 0.4)',
+      color: '#f87171',
+      fontSize: 12,
+      fontWeight: 700,
+      whiteSpace: 'nowrap',
+      flexShrink: 0,
+    }}
+  >
+    ● {Math.floor(recordSeconds / 60)}:{String(recordSeconds % 60).padStart(2, '0')}
+  </span>
+)}
+
 
       {/* Hidden Video File Input + Video Button */}
       <input
@@ -1336,9 +1592,56 @@ const handleVideoSelect = async (e) => {
         <Video size={18} />
       </button>
 
-      <button type="button" className="vibe-icon-btn" title="Emoji">
-        <Smile size={18} />
-      </button>
+<div style={{ position: 'relative' }}>
+  <button
+    type="button"
+    className="vibe-icon-btn"
+    title="Emoji"
+    onClick={() => setShowInputEmoji((v) => !v)}
+  >
+    <Smile size={18} />
+  </button>
+
+  {showInputEmoji && (
+    <div
+      style={{
+        position: 'absolute',
+        bottom: 42,
+        left: 0,
+        display: 'grid',
+        gridTemplateColumns: 'repeat(6, 1fr)',
+        gap: 4,
+        padding: 8,
+        borderRadius: 12,
+        background: '#1f1630',
+        border: '1px solid rgba(168, 85, 247, 0.45)',
+        boxShadow: '0 8px 24px rgba(0, 0, 0, 0.5)',
+        zIndex: 50,
+      }}
+    >
+      {['😀', '😂', '😍', '🔥', '👍', '❤️', '🎉', '😎', '🙏', '🥳', '😭', '✨'].map((emoji) => (
+        <button
+          key={emoji}
+          type="button"
+          onClick={() => {
+            setDraft((prev) => prev + emoji);
+            setShowInputEmoji(false);
+          }}
+          style={{
+            background: 'transparent',
+            border: 'none',
+            fontSize: 18,
+            cursor: 'pointer',
+            padding: 4,
+          }}
+        >
+          {emoji}
+        </button>
+      ))}
+    </div>
+  )}
+</div>
+
     </>
   )}
 
@@ -1387,6 +1690,156 @@ const handleVideoSelect = async (e) => {
 
           </div>
         )}
+
+        {/* Stories Tab (VibeIn only) */}
+        {mode === 'vibein' && activeTab === 'stories' && (
+          <div style={{ padding: 24, overflowY: 'auto', flex: 1 }}>
+            <div style={{ marginBottom: 20 }}>
+              <h2 style={{ margin: 0, fontSize: 22 ,color: '#fff'}}>VibeIn Stories</h2>
+              <p style={{ margin: '4px 0 0', fontSize: 13, opacity: 0.7 }}>
+                Explore daily moments from your circle
+              </p>
+            </div>
+
+            {/* Horizontal Story Circles */}
+            <div style={{ display: 'flex', gap: 18, overflowX: 'auto', paddingBottom: 16 }}>
+              <div style={{ textAlign: 'center', flexShrink: 0 }}>
+                <div
+                  onClick={() => storyInputRef.current?.click()}
+                  style={{
+                    width: 68, height: 68, borderRadius: '50%',
+                    border: '2px dashed #e879f9', display: 'grid', placeItems: 'center',
+                    cursor: 'pointer', background: 'rgba(168, 85, 247, 0.12)', marginBottom: 6,
+                  }}
+                >
+                  <Plus size={22} color="#e879f9" />
+                </div>
+                <div style={{ fontSize: 12, fontWeight: 600 }}>Your Story</div>
+              </div>
+
+                {/* 👇 Paste it right here */}
+              <input
+                type="file"
+                ref={storyInputRef}
+                accept="image/*,video/*"
+                style={{ display: 'none' }}
+                onChange={handleStoryFileSelect}
+              />
+
+              {stories.map((s) => (
+                <div key={s.id || s._id} style={{ textAlign: 'center', flexShrink: 0 }}>
+                  <div
+
+                   onClick={() => {
+        setActiveStory(s);
+        handleMarkStoryViewed(s.id || s._id);
+      }}
+                    style={{
+                      width: 68, height: 68, borderRadius: '50%', padding: 3,
+                      background: s.seen
+                        ? 'rgba(255,255,255,0.2)'
+                        : 'linear-gradient(135deg, #ec4899, #a855f7)',
+                      marginBottom: 6, cursor: 'pointer',
+                    }}
+                  >
+                    <div style={{
+                      width: '100%', height: '100%', borderRadius: '50%',
+                      background: '#1a1025', display: 'grid', placeItems: 'center',
+                      fontWeight: 700, fontSize: 18, color: '#fff',
+                    }}>
+                      {s.user?.name?.[0]?.toUpperCase() || 'U'}
+                    </div>
+                  </div>
+                  <div style={{ fontSize: 12, maxWidth: 72, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {s.user?.name || 'Friend'}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Story Preview Cards Grid */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 16, marginTop: 12 }}>
+              {stories.length === 0 ? (
+                <div style={{ fontSize: 13, opacity: 0.65 }}>
+                  No stories from your friends yet. Post yours with + Your Story!
+                </div>
+              ) : (
+                stories.map((s) => (
+                  <div
+                    key={`card-${s.id || s._id}`}
+                    style={{
+                      borderRadius: 16, overflow: 'hidden', position: 'relative',
+                      background: '#1f1630', border: '1px solid rgba(168, 85, 247, 0.35)',
+                      minHeight: 280, display: 'flex', flexDirection: 'column', justifyContent: 'space-between',
+                      padding: 14,
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontWeight: 700, fontSize: 14 }}>{s.user?.name || 'Friend'}</div>
+                      <div style={{
+                        display: 'inline-block', marginTop: 6, fontSize: 11, fontWeight: 600,
+                        padding: '3px 8px', borderRadius: 99, background: 'rgba(0,0,0,0.45)',
+                      }}>
+                        🔒 Friends Only
+                      </div>
+                    </div>
+
+                     {/* Media Preview (Image / Video / Text) */}
+                    <div
+                      onClick={() => {
+                        setActiveStory(s);
+                        handleMarkStoryViewed(s.id || s._id);
+                      }}
+                      style={{
+                        width: '100%',
+                        height: 180,
+                        borderRadius: 12,
+                        overflow: 'hidden',
+                        margin: '10px 0',
+                        cursor: 'pointer',
+                        background: s.bgColor || '#1f1630',
+                        display: 'grid',
+                        placeItems: 'center',
+                      }}
+                    >
+                      {s.type === 'video' && s.mediaUrl ? (
+                        <video
+                          src={s.mediaUrl}
+                          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                          muted
+                        />
+                      ) : s.type === 'image' && s.mediaUrl ? (
+                        <img
+                          src={s.mediaUrl}
+                          alt="story"
+                          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                        />
+                      ) : (
+                        <div style={{ color: '#fff', padding: 12, textAlign: 'center', fontWeight: 600 }}>
+                          {s.text || 'Story'}
+                        </div>
+                      )}
+                    </div>
+
+                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 12, opacity: 0.85 }}>
+  <span>👁️ {s.viewers?.length || 0}</span>
+  <button
+    type="button"
+    onClick={() => handleReactStory(s.id, '❤️')}
+    style={{ background: 'transparent', border: 'none', color: '#fff', cursor: 'pointer', fontSize: 12 }}
+  >
+    ❤️ {s.reactions?.length || 0}
+  </button>
+</div>
+
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+
+
 
         {/* Members Tab (StudyIn / WorkIn only) */}
         {mode !== 'vibein' && activeWs && activeTab === 'members' && (
@@ -1444,10 +1897,81 @@ const handleVideoSelect = async (e) => {
           onClose={() => setCallState(null)}
         />
       )}
+
+
+      {/* 👇 Paste right before the VERY LAST </div> of WorkspaceDashboard */}
+      {activeStory && (
+        <div
+          onClick={() => setActiveStory(null)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.92)',
+            zIndex: 9999,
+            display: 'grid',
+            placeItems: 'center',
+            padding: 20,
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              position: 'relative',
+              width: '100%',
+              maxWidth: 420,
+              maxHeight: '85vh',
+              borderRadius: 16,
+              overflow: 'hidden',
+              background: activeStory.bgColor || '#140c24',
+              border: '1px solid rgba(168, 85, 247, 0.5)',
+            }}
+          >
+            <div style={{
+              position: 'absolute', top: 12, left: 12, right: 12,
+              display: 'flex', justifyContent: 'space-between', alignItems: 'center', zIndex: 2,
+            }}>
+              <span style={{ color: '#fff', fontWeight: 700, textShadow: '0 2px 6px rgba(0,0,0,0.8)' }}>
+                {activeStory.user?.name || 'Friend'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setActiveStory(null)}
+                style={{
+                  background: 'rgba(0,0,0,0.65)', color: '#fff', border: 'none',
+                  borderRadius: '50%', width: 32, height: 32, cursor: 'pointer', fontSize: 16,
+                }}
+              >
+                ✕
+              </button>
+            </div>
+
+            {activeStory.type === 'video' && activeStory.mediaUrl ? (
+              <video
+                src={activeStory.mediaUrl}
+                controls
+                autoPlay
+                style={{ width: '100%', maxHeight: '75vh', display: 'block' }}
+              />
+            ) : activeStory.type === 'image' && activeStory.mediaUrl ? (
+              <img
+                src={activeStory.mediaUrl}
+                alt="story"
+                style={{ width: '100%', maxHeight: '75vh', objectFit: 'contain', display: 'block' }}
+              />
+            ) : (
+              <div style={{ color: '#fff', padding: '120px 24px', textAlign: 'center', fontSize: 20, fontWeight: 700 }}>
+                {activeStory.text || 'Story'}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
+
+  
 const navBtn = (active) => ({
   width: '100%', display: 'flex', alignItems: 'center', gap: 8,
   padding: '8px 10px', borderRadius: 8, border: 'none', marginBottom: 2,

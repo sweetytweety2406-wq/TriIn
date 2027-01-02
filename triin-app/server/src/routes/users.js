@@ -6,6 +6,8 @@ import { verifyToken } from '../middleware/auth.js';
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
+import Status from '../models/Status.js';
+
 
 const router = express.Router();
 
@@ -255,5 +257,120 @@ router.post('/upload', verifyToken, upload.single('media'), (req, res) => {
     res.status(500).json({ message: 'Upload failed', error: err.message });
   }
 });
+
+// 5. Get Friends-Only Stories (own + accepted friends only, last 24h)
+router.get('/stories', verifyToken, async (req, res) => {
+  try {
+    const me = await User.findById(req.user.id).select('friends');
+    const allowedUserIds = [req.user.id, ...(me.friends || [])];
+
+    const stories = await Status.find({
+      userId: { $in: allowedUserIds },
+      mode: 'vibein',
+    })
+      .populate('userId', 'name username')
+      .populate('viewers', 'name username')
+      .sort({ createdAt: -1 })
+      .lean();
+
+    const formatted = stories.map((s) => ({
+      id: s._id.toString(),
+      user: s.userId
+        ? {
+            id: s.userId._id.toString(),
+            name: s.userId.name,
+            username: s.userId.username || '',
+          }
+        : null,
+      type: s.type,
+      text: s.text,
+      mediaUrl: s.mediaUrl,
+      bgColor: s.bgColor,
+      viewers: s.viewers || [],
+      reactions: s.reactions || [],
+      seen: (s.viewers || []).some((v) => v._id?.toString() === req.user.id),
+      createdAt: s.createdAt,
+    }));
+
+    res.json({ stories: formatted });
+  } catch (err) {
+    res.status(500).json({ message: 'Failed to load stories', error: err.message });
+  }
+});
+
+// 6. Mark a story as viewed
+router.post('/stories/:id/view', verifyToken, async (req, res) => {
+  try {
+    await Status.findByIdAndUpdate(req.params.id, {
+      $addToSet: { viewers: req.user.id },
+    });
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ message: 'Failed to mark story viewed', error: err.message });
+  }
+});
+
+// 7. React to a story with an emoji
+router.post('/stories/:id/react', verifyToken, async (req, res) => {
+  try {
+    const { emoji } = req.body;
+    if (!emoji) return res.status(400).json({ message: 'Emoji is required' });
+
+    const story = await Status.findById(req.params.id);
+    if (!story) return res.status(404).json({ message: 'Story not found' });
+
+    const existing = story.reactions.find((r) => r.user?.toString() === req.user.id);
+    if (existing) {
+      existing.emoji = emoji;
+    } else {
+      story.reactions.push({ user: req.user.id, emoji });
+    }
+
+    await story.save();
+    res.json({ ok: true, reactions: story.reactions });
+  } catch (err) {
+    res.status(500).json({ message: 'Failed to react to story', error: err.message });
+  }
+});
+
+
+// 8. Create a new VibeIn Story (saves to MongoDB Status model)
+router.post('/stories', verifyToken, async (req, res) => {
+  try {
+    const { type, text, mediaUrl, bgColor } = req.body;
+    const story = await Status.create({
+      userId: req.user.id,
+      mode: 'vibein',
+      type: type || 'image',
+      text: text || '',
+      mediaUrl: mediaUrl || '',
+      bgColor: bgColor || '#a855f7',
+    });
+
+    const populated = await story.populate('userId', 'name username');
+    res.status(201).json({
+      story: {
+        id: populated._id.toString(),
+        user: {
+          id: populated.userId._id.toString(),
+          name: populated.userId.name,
+          username: populated.userId.username || '',
+        },
+        type: populated.type,
+        text: populated.text,
+        mediaUrl: populated.mediaUrl,
+        bgColor: populated.bgColor,
+        viewers: [],
+        reactions: [],
+        seen: false,
+        createdAt: populated.createdAt,
+      },
+    });
+  } catch (err) {
+    res.status(500).json({ message: 'Failed to post story', error: err.message });
+  }
+});
+
+
 
 export default router;
